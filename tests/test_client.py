@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 
 import aiohttp
@@ -698,7 +699,9 @@ class _ResponseContext:
     def raise_for_status(self) -> None:
         if self._raise_error:
             raise aiohttp.ClientResponseError(
-                request_info=cast(Any, None),
+                request_info=cast(
+                    Any, SimpleNamespace(real_url="https://graphql.anilist.co")
+                ),
                 history=(),
                 status=self.status,
                 message="boom",
@@ -875,6 +878,86 @@ async def test_make_request_fails_fast_on_unauthorized(
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     with pytest.raises(aiohttp.ClientError, match="Unauthorized"):
+        await client._make_request("query")
+
+    assert sleep_calls == 0
+    assert len(session.responses) == 1
+
+
+@pytest.mark.asyncio
+async def test_make_request_retries_on_regular_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Ordinary 400 responses should retain the standard retry behavior."""
+    session = _FakeSession(
+        [
+            _ResponseContext(
+                400,
+                payload={"errors": [{"message": "Bad query", "status": 400}]},
+                raise_error=True,
+            ),
+            _ResponseContext(200, payload={"data": {"ok": True}}),
+        ]
+    )
+    client = AnilistClient(
+        anilist_token="token",
+        logger=cast(ProviderLogger, logging.getLogger("tests.client")),
+    )
+
+    async def fake_get_session() -> _FakeSession:
+        return session
+
+    async def fake_sleep(_seconds: float) -> None:
+        return None
+
+    client._get_session = fake_get_session  # ty:ignore[invalid-assignment]
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    result = await client._make_request("query")
+
+    assert result["data"]["ok"] is True
+    assert len(session.responses) == 0
+
+
+@pytest.mark.asyncio
+async def test_make_request_fails_fast_on_invalid_token(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """AniList's 400 invalid-token response should be treated as unauthorized."""
+    session = _FakeSession(
+        [
+            _ResponseContext(
+                400,
+                payload={
+                    "data": None,
+                    "errors": [{"message": "Invalid token", "status": 400}],
+                },
+                raise_error=True,
+            ),
+            _ResponseContext(200),
+        ]
+    )
+    client = AnilistClient(
+        anilist_token="token",
+        logger=cast(ProviderLogger, logging.getLogger("tests.client")),
+    )
+
+    async def fake_get_session() -> _FakeSession:
+        return session
+
+    sleep_calls = 0
+
+    async def fake_sleep(_seconds: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+
+    client._get_session = fake_get_session  # ty:ignore[invalid-assignment]
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(
+        aiohttp.ClientError,
+        match=r"(?i)Unauthorized.*invalid or expired.*renew",
+    ):
         await client._make_request("query")
 
     assert sleep_calls == 0

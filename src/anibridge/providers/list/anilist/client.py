@@ -713,6 +713,26 @@ class AnilistClient:
                             "attempts"
                         )
 
+                    if response.status == 400:
+                        payload = await response.json()
+                        errors = (
+                            payload.get("errors", [])
+                            if isinstance(payload, dict)
+                            else []
+                        )
+                        if any(
+                            isinstance(error, dict)
+                            and error.get("message") == "Invalid token"
+                            for error in errors
+                        ):
+                            clean_query = " ".join(query.split())
+                            raise aiohttp.ClientError(
+                                "Unauthorized AniList API request. The token is "
+                                "invalid or expired. Renew it through the "
+                                "authentication flow."
+                                f"; query={clean_query}; variables={variables}"
+                            )
+
                     response.raise_for_status()
                     return await response.json()
 
