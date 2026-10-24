@@ -334,22 +334,30 @@ class MediaList(AnilistBaseModel):
     updated_at: int | None = None
 
 
-class MediaListGroup(AnilistBaseModel):
+class _MediaListGroup[EntryT: MediaList](AnilistBaseModel):
     """Model representing a group of media list entries."""
 
-    entries: list[MediaList] = msgspec.field(default_factory=list)
+    entries: list[EntryT] = msgspec.field(default_factory=list)
     name: str | None = None
     is_custom_list: bool | None = None
     is_split_completed_list: bool | None = None
     status: MediaListStatus | None = None
 
 
-class MediaListCollection(AnilistBaseModel):
+class MediaListGroup(_MediaListGroup[MediaList]):
+    """Model representing a group of media list entries."""
+
+
+class _MediaListCollection[GroupT: _MediaListGroup[Any]](AnilistBaseModel):
     """Model representing a collection of media list groups for a user."""
 
     user: User | None = None
-    lists: list[MediaListGroup] = msgspec.field(default_factory=list)
+    lists: list[GroupT] = msgspec.field(default_factory=list)
     has_next_chunk: bool | None = None
+
+
+class MediaListCollection(_MediaListCollection[MediaListGroup]):
+    """Model representing a collection of media list groups for a user."""
 
 
 class MediaCoverImage(AnilistBaseModel):
@@ -393,13 +401,9 @@ class MediaListWithMedia(MediaList):
     media: MediaWithoutList | None = None
 
 
-class MediaListGroupWithMedia(MediaListGroup):
+class MediaListGroupWithMedia(_MediaListGroup[MediaListWithMedia]):
     """Model representing a group of media list entries with media info."""
 
-    entries: list[MediaListWithMedia] = msgspec.field(default_factory=list)
 
-
-class MediaListCollectionWithMedia(MediaListCollection):
+class MediaListCollectionWithMedia(_MediaListCollection[MediaListGroupWithMedia]):
     """Model representing a collection of media list groups with media info."""
-
-    lists: list[MediaListGroupWithMedia] = msgspec.field(default_factory=list)
